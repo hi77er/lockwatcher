@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>LockWatcher Status</title>
+    <style>
+      /* Full-page background image served from /static/image.png */
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        margin: 0;
+        min-height: 100vh;
+        background-image: url('/static/image.png');
+        background-size: cover;
+        background-position: center center;
+        background-repeat: no-repeat;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* Content container sits on a semi-opaque panel so text remains readable */
+      .container {
+        max-width: 640px;
+        margin: 5vh auto;
+        text-align: center;
+        background-color: rgba(255,255,255,0.85);
+        padding: 24px;
+        border-radius: 12px;
+        box-shadow: 0 6px 18px rgba(0,0,0,0.15);
+      }
+
+      /* Keep the inline image hidden — background is used instead */
+      img { display: none; }
+
+      .status { margin-top: 16px; font-size: 1.25rem; }
+      .controls { margin-top: 16px; }
+      button { padding: 8px 12px; font-size: 1rem; margin: 0 8px; }
+      .armed { color: #0a7; }
+      .disarmed { color: #888; }
+      .locked { color: #f44; }
+      footer { margin-top: 28px; font-size: 0.85rem; color: #666; }
+
+      /* Countdown overlay shown during the 17s suppression/countdown.
+         Covers the entire viewport and displays the requested messages and digits. */
+      #countdownOverlay {
+        display: none; /* shown only when countdown active */
+        position: fixed;
+        inset: 0;
+        background: radial-gradient(circle at top, rgba(255,70,70,0.32), rgba(0,0,0,0.98) 72%);
+        color: #fff;
+        z-index: 9999;
+        align-items: center;
+        justify-content: flex-end;
+        text-align: right;
+        padding: 24px 90px 24px 24px;
+        overflow: hidden;
+        animation: overlayPulse 1.2s ease-in-out infinite alternate;
+      }
+      #countdownOverlay::before,
+      #countdownOverlay::after {
+        content: '';
+        position: absolute;
+        inset: -20%;
+        pointer-events: none;
+        background: repeating-linear-gradient(
+          90deg,
+          rgba(255,67,51,0.08) 0 2px,
+          transparent 2px 18px
+        );
+        transform: rotate(-6deg);
+        animation: scan 1.8s linear infinite;
+      }
+      #countdownOverlay::after {
+        inset: -10%;
+        background: radial-gradient(circle, rgba(255,67,51,0.16), transparent 60%);
+        transform: none;
+        animation: bloom 1.2s ease-in-out infinite alternate;
+      }
+      #countdownOverlay .panel {
+        position: relative;
+        z-index: 1;
+        max-width: 760px;
+        padding: 32px 38px;
+        border: 4px solid #ff4333;
+        border-radius: 26px;
+        background: linear-gradient(145deg, rgba(20, 8, 8, 0.96), rgba(48, 6, 6, 0.94));
+        box-shadow: 0 0 0 1px rgba(255,255,255,0.08), 0 0 30px rgba(255,67,51,0.35), 0 0 70px rgba(255,67,51,0.65), inset 0 0 34px rgba(255,67,51,0.16);
+        animation: panelGlow 1.3s ease-in-out infinite alternate, panelShake 1.8s ease-in-out infinite;
+      }
+      #countdownOverlay .overlay-title {
+        margin-bottom: 10px;
+        color: #ffd7d7;
+        font-size: 1.05rem;
+        font-weight: 800;
+        letter-spacing: 0.15em;
+        text-transform: none;
+        text-shadow: 0 0 10px rgba(255,140,0,0.25);
+      }
+      #countdownOverlay h2 {
+        margin: 0 0 12px;
+        font-size: 3.4rem;
+        font-weight: 900;
+        letter-spacing: 0.11em;
+        text-transform: none;
+        text-shadow: 0 0 12px rgba(255,67,51,0.8), 0 0 28px rgba(255,140,0,0.35), 0 0 40px rgba(255,67,51,0.35);
+        animation: textFlash 700ms ease-in-out infinite alternate;
+      }
+      #countdownOverlay p { margin: 8px 0; font-size: 1.35rem; }
+
+      /* Emphasized armed note styling */
+      #countdownOverlay .armed-note {
+        margin: 14px 0 18px;
+        font-size: 1.7rem;
+        font-weight: 800;
+      }
+      #countdownOverlay .armed-note .deflector {
+        color: #ff8c00;
+        font-weight: 900;
+        margin-left: 6px;
+        font-size: 1.9rem;
+        display: inline-block;
+        text-shadow: 0 0 12px rgba(255,140,0,0.5);
+      }
+      #countdownOverlay .subline {
+        font-size: 1.12rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #ffd7d7;
+      }
+      #countdownOverlay .digits {
+        margin-top: 20px;
+        font-size: 6.2rem;
+        font-weight: 900;
+        color: #ff2b2b;
+        text-shadow: 0 0 14px rgba(255,43,43,0.8), 0 0 36px rgba(255,140,0,0.45);
+        letter-spacing: 0.1em;
+      }
+      /* make digits pulse like a ticking bomb */
+      #countdownOverlay .digits.pulse {
+        animation: pulse 650ms infinite ease-in-out, shake 900ms infinite ease-in-out;
+      }
+      @keyframes pulse {
+        0% { transform: scale(1); }
+        50% { transform: scale(1.10); }
+        100% { transform: scale(1); }
+      }
+      @keyframes textFlash {
+        from { opacity: 0.95; transform: translateY(0); }
+        to { opacity: 1; transform: translateY(-2px); }
+      }
+      @keyframes panelGlow {
+        from { box-shadow: 0 0 0 1px rgba(255,255,255,0.08), 0 0 30px rgba(255,67,51,0.35), 0 0 70px rgba(255,67,51,0.65), inset 0 0 34px rgba(255,67,51,0.16); }
+        to { box-shadow: 0 0 0 1px rgba(255,255,255,0.1), 0 0 45px rgba(255,67,51,0.55), 0 0 95px rgba(255,67,51,0.8), inset 0 0 42px rgba(255,67,51,0.24); }
+      }
+      @keyframes panelShake {
+        0%, 100% { transform: translateX(0); }
+        25% { transform: translateX(-2px); }
+        50% { transform: translateX(2px); }
+        75% { transform: translateX(-1px); }
+      }
+      @keyframes badgePulse {
+        from { transform: scale(1); }
+        to { transform: scale(1.04); }
+      }
+      @keyframes overlayPulse {
+        from { background: radial-gradient(circle at top, rgba(255,70,70,0.32), rgba(0,0,0,0.98) 72%); }
+        to { background: radial-gradient(circle at top, rgba(255,70,70,0.42), rgba(0,0,0,0.99) 72%); }
+      }
+      @keyframes scan {
+        from { transform: translateX(-8%) rotate(-6deg); }
+        to { transform: translateX(8%) rotate(-6deg); }
+      }
+      @keyframes bloom {
+        from { opacity: 0.45; transform: scale(0.96); }
+        to { opacity: 0.75; transform: scale(1.04); }
+      }
+      @keyframes shake {
+        0%, 100% { transform: translateX(0); }
+        20% { transform: translateX(-4px); }
+        40% { transform: translateX(4px); }
+        60% { transform: translateX(-3px); }
+        80% { transform: translateX(3px); }
+      }
+      @media (max-width: 480px) {
+        #countdownOverlay {
+          justify-content: center;
+          text-align: center;
+          padding: 18px;
+        }
+        #countdownOverlay .panel { padding: 22px; transform: none; }
+        #countdownOverlay h2 { font-size: 2rem; }
+        #countdownOverlay .armed-note { font-size: 1.25rem; }
+        #countdownOverlay .digits { font-size: 3.5rem; }
+      }
+    </style>
+  </head>
+  <body>
+  <div class="container" id="container">
+      <h1>LockWatcher</h1>
+      <img src="/static/image.png" alt="placeholder image" />
+
+      <div class="status" id="status">Loading...</div>
+
+      <div class="controls">
+        <button id="armBtn">Arm</button>
+        <button id="disarmBtn">Disarm</button>
+      </div>
+
+      <footer>
+        Polls the local watcher every 1.5s. Endpoints are localhost-only.
+      </footer>
+    </div>
+
+    <!-- Visible countdown overlay shown during the 17s suppression period -->
+    <div id="countdownOverlay">
+      <div class="panel">
+        <div class="overlay-title">SuziNator 1.0</div>
+        <h2>Intrusion detected</h2>
+        <p class="armed-note">This machine is armed with an <span class="deflector">Anti-Banitsa Deflector</span>.</p>
+        <p class="subline">All input is now suppressed.</p>
+        <p class="subline"><strong>System lock sequence engaged.</strong></p>
+        <div class="digits pulse" id="countdownDigits">17.000</div>
+      </div>
+    </div>
+
+    <script>
+      const statusEl = document.getElementById('status');
+      const armBtn = document.getElementById('armBtn');
+      const disarmBtn = document.getElementById('disarmBtn');
+      const controlsEl = document.querySelector('.controls');
+      const containerEl = document.getElementById('container');
+      const overlayEl = document.getElementById('countdownOverlay');
+      const countdownDigitsEl = document.getElementById('countdownDigits');
+
+    function showContainer(show) {
+      if (show) {
+        containerEl.style.display = 'block';
+      } else {
+        containerEl.style.display = 'none';
+      }
+    }
+
+    function showOverlay(show) {
+      overlayEl.style.display = show ? 'flex' : 'none';
+    }
+
+    // Local high-resolution countdown state (to avoid jumps)
+    let localCountdownActive = false;
+    let localCountdownEndMs = 0; // epoch ms when countdown reaches 0
+    let rafId = null;
+
+    // Web Audio state for per-second beep during countdown
+    let audioCtx = null;
+    let beepIntervalId = null;
+
+    function ensureAudioContext() {
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+      } catch (e) {
+        // AudioContext unavailable in this environment
+        console.warn('AudioContext unavailable:', e);
+        audioCtx = null;
+      }
+    }
+
+    function beepOnce() {
+      if (!audioCtx) return;
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = 880; // Hz
+        gain.gain.value = 0.0001; // start very quiet to avoid pops
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        // short envelope
+        const now = audioCtx.currentTime;
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.2, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+        osc.start(now);
+        osc.stop(now + 0.13);
+      } catch (e) {
+        console.warn('beep failed:', e);
+      }
+    }
+
+    function startBeepLoop() {
+      if (!audioCtx) ensureAudioContext();
+      if (!audioCtx) return;
+      // Many browsers require a user gesture to start audio; try to resume anyway
+      audioCtx.resume().catch(() => {});
+      // immediate beep then every 1000ms
+      beepOnce();
+      if (beepIntervalId) clearInterval(beepIntervalId);
+      beepIntervalId = setInterval(() => {
+        beepOnce();
+      }, 1000);
+    }
+
+    function stopBeepLoop() {
+      if (beepIntervalId) {
+        clearInterval(beepIntervalId);
+        beepIntervalId = null;
+      }
+    }
+
+    function startLocalCountdown(seconds) {
+      localCountdownEndMs = Date.now() + Math.floor(seconds * 1000);
+      localCountdownActive = true;
+      // Attempt to start audio beeps (requires a prior user gesture in many browsers)
+      startBeepLoop();
+      if (!rafId) tickLocalCountdown();
+    }
+
+    function stopLocalCountdown() {
+      localCountdownActive = false;
+      stopBeepLoop();
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    }
+
+    function tickLocalCountdown() {
+      rafId = requestAnimationFrame(() => {
+        if (!localCountdownActive) { rafId = null; return; }
+        const remMs = Math.max(0, localCountdownEndMs - Date.now());
+        const sec = Math.floor(remMs / 1000);
+        const ms = remMs % 1000;
+        // display like 09.532
+        const display = `${sec.toString().padStart(2,'0')}.${ms.toString().padStart(3,'0')}`;
+        countdownDigitsEl.textContent = display;
+        if (remMs <= 0) {
+          // immediate 0 display, then stop
+          stopLocalCountdown();
+          // keep showing 00.000 until server updates
+          return;
+        }
+        tickLocalCountdown();
+      });
+    }
+
+    async function fetchStatus() {
+      try {
+        const r = await fetch('/status');
+        const j = await r.json();
+        if (!j.ok) {
+          statusEl.textContent = 'Error: ' + (j.error || 'unknown');
+          statusEl.className = 'status disarmed';
+          // show container so user can retry
+          showContainer(true);
+          disarmBtn.style.display = 'none';
+          showOverlay(false);
+          return;
+        }
+        const s = j.status;
+
+        // Background priority:
+        // 1) countdown_active -> image2.jpg
+        // 2) background_override -> use provided (e.g., image.png)
+        // 3) armed/disarmed default -> image.png
+        if (s.countdown_active) {
+          document.body.style.backgroundImage = "url('/static/image2.jpg')";
+        } else if (s.background_override) {
+          document.body.style.backgroundImage = "url('/static/" + s.background_override + "')";
+        } else {
+          document.body.style.backgroundImage = "url('/static/image.png')";
+        }
+
+        if (s.countdown_active) {
+          // During countdown: show visible overlay with messages and digits
+          showContainer(false);
+          showOverlay(true);
+          statusEl.textContent = '';
+          statusEl.className = 'status armed';
+
+          // Start or sync local high-resolution countdown display
+          const serverRemaining = Number(s.countdown_remaining) || 0;
+          const serverEndMs = Date.now() + Math.floor(serverRemaining * 1000);
+          if (!localCountdownActive) {
+            // start local countdown using server's remaining seconds
+            startLocalCountdown(serverRemaining);
+          } else {
+            // sync if server and local drift more than 300ms
+            if (Math.abs(localCountdownEndMs - serverEndMs) > 300) {
+              localCountdownEndMs = serverEndMs;
+            }
+          }
+        } else {
+          // Not in countdown — hide overlay
+          showOverlay(false);
+          stopLocalCountdown();
+          // Not in countdown — hide overlay
+          showOverlay(false);
+
+          if (s.armed) {
+            // When armed (but not counting down), hide entire panel (only background visible)
+            statusEl.textContent = '';
+            statusEl.className = 'status armed';
+            showContainer(false);
+          } else if (s.last_event) {
+            const t = new Date(s.last_event);
+            statusEl.textContent = 'Locked at ' + t.toLocaleTimeString();
+            statusEl.className = 'status locked';
+            // show container after lock so admin can see lock time and re-arm
+            showContainer(true);
+            // Disarm button is not relevant here
+            disarmBtn.style.display = 'none';
+          } else {
+            statusEl.textContent = 'Disarmed';
+            statusEl.className = 'status disarmed';
+            // show container when disarmed; hide disarm button
+            showContainer(true);
+            disarmBtn.style.display = 'none';
+          }
+        }
+      } catch (err) {
+        statusEl.textContent = 'Failed to reach watcher: ' + err;
+        statusEl.className = 'status disarmed';
+        showContainer(true);
+        disarmBtn.style.display = 'none';
+        showOverlay(false);
+      }
+    }
+
+    armBtn.addEventListener('click', async () => {
+      try {
+        // Ensure AudioContext is created/resumed by this user gesture so beeps can play
+        try { ensureAudioContext(); if (audioCtx) audioCtx.resume().catch(() => {}); } catch (e) { /* ignore */ }
+
+        const r = await fetch('/arm', {method: 'POST'});
+        const j = await r.json();
+        if (!j.ok) alert('Arm failed: ' + (j.error || JSON.stringify(j)));
+        else {
+          // hide entire panel immediately on success and fetch status right away so UI updates immediately
+          showContainer(false);
+          fetchStatus();
+        }
+      } catch (err) { alert('Request failed: ' + err); }
+    });
+
+    disarmBtn.addEventListener('click', async () => {
+      try {
+        const r = await fetch('/disarm', {method: 'POST'});
+        const j = await r.json();
+        if (!j.ok) alert('Disarm failed: ' + (j.error || JSON.stringify(j)));
+        else {
+          // ensure UI reflects disarmed state
+          showContainer(true);
+          disarmBtn.style.display = 'none';
+          fetchStatus();
+        }
+      } catch (err) { alert('Request failed: ' + err); }
+    });
+
+    // Initialize and poll status (faster interval so overlay appears promptly)
+    fetchStatus();
+    setInterval(fetchStatus, 300);
+  </script>
+  </body>
+</html>
