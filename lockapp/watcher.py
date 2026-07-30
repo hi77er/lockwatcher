@@ -250,9 +250,9 @@ class Watcher:
             if self._countdown_active:
                 return
             self._countdown_active = True
-            self._countdown_remaining = 17
+            self._countdown_remaining = 30
             self._background_override = 'image2.jpg'
-            logger.info("Countdown started: 17s (background set to image2.jpg) due to: %s", event_type)
+            logger.info("Countdown started: {self._countdown_remaining}s (background set to image2.jpg) due to: %s", event_type)
 
             # Start a suppressing keyboard listener so keys are dropped during countdown
             try:
